@@ -1,7 +1,12 @@
-// Zigbee-Stick (ConBee III): vorerst nur prüfen, ob er im Container sichtbar ist.
-// Solange openHAB den Stick benutzt, wird er hier nicht geöffnet. Das Ansprechen kommt mit zigbee-herdsman (Adapter „deconz“).
+// Zigbee über den ConBee III (zigbee-herdsman, Adapter „deconz“) – Gerätewissen aus zigbee-herdsman-converters.
+// Der Stick wird erst geöffnet, wenn er in athome übernommen ist. athome gründet dabei ein eigenes Netz;
+// die Netzparameter liegen im Daten-Volume, damit das Netz bei jedem Neustart dasselbe bleibt.
 const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+const { EventEmitter } = require("events");
 
+// Ist ein Stick im Container sichtbar?
 function suchen() {
   const sticks = [];
   try {
@@ -11,10 +16,166 @@ function suchen() {
       }
     }
   } catch {}
-  if (!sticks.length && process.env.ZIGBEE_GERAET && fs.existsSync(process.env.ZIGBEE_GERAET)) {
-    sticks.push({ pfad: process.env.ZIGBEE_GERAET, name: process.env.ZIGBEE_GERAET });
+  for (const p of [process.env.ZIGBEE_GERAET, "/dev/zigbee"]) {
+    if (p && !sticks.some((s) => s.pfad === p) && fs.existsSync(p)) sticks.push({ pfad: p, name: path.basename(p) });
   }
   return sticks;
 }
 
-module.exports = { suchen };
+function netzParameter(ordner) {
+  const datei = path.join(ordner, "netz.json");
+  try { return JSON.parse(fs.readFileSync(datei, "utf8")); } catch {}
+  const n = {
+    panID: 0x1000 + crypto.randomInt(0xe000),
+    extendedPanID: [...crypto.randomBytes(8)],
+    networkKey: [...crypto.randomBytes(16)],
+    channelList: [25], // Kanal 25 liegt außerhalb der üblichen WLAN-Kanäle 1/6/11
+  };
+  fs.mkdirSync(ordner, { recursive: true });
+  fs.writeFileSync(datei, JSON.stringify(n));
+  return n;
+}
+
+// Werte aus den Konvertern in eine einfache Form: { an, helligkeit, temperatur, feuchte, batterie, kontakt, bewegung, … }
+const UEBERSETZUNG = {
+  state: "an", brightness: "helligkeit", temperature: "temperatur", humidity: "feuchte", battery: "batterie",
+  contact: "geschlossen", occupancy: "bewegung", water_leak: "wasser", illuminance: "helligkeitLux", power: "leistung",
+  local_temperature: "ist", occupied_heating_setpoint: "soll", current_heating_setpoint: "soll", position: "position",
+  action: "aktion", linkquality: "funk",
+};
+
+class Netz extends EventEmitter {
+  constructor({ pfad, ordner }) {
+    super();
+    this.pfad = pfad;
+    this.ordner = ordner;
+    this.controller = null;
+    this.zustand = {};   // ieee -> Werte
+    this.definitionen = {};
+    this.koppelnBis = 0;
+    this.fehler = "";
+  }
+
+  async starten() {
+    const { Controller } = await import("zigbee-herdsman");
+    this.zhc = await import("zigbee-herdsman-converters");
+    fs.mkdirSync(this.ordner, { recursive: true });
+    this.controller = new Controller({
+      network: netzParameter(this.ordner),
+      transport: { path: this.pfad, adapter: "deconz", baudRate: 115200 },
+      databasePath: path.join(this.ordner, "database.db"),
+      databaseBackupPath: path.join(this.ordner, "database.db.backup"),
+      backupPath: path.join(this.ordner, "coordinator_backup.json"),
+      adapter: { disableLED: false },
+      acceptJoiningDeviceHandler: async () => true,
+    });
+    this.controller.on("message", (m) => this.nachricht(m).catch(() => {}));
+    this.controller.on("deviceInterview", (e) => this.interview(e).catch(() => {}));
+    this.controller.on("deviceJoined", (e) => this.emit("neu", e.device.ieeeAddr));
+    this.controller.on("deviceLeave", (e) => { delete this.zustand[e.ieeeAddr]; this.emit("weg", e.ieeeAddr); });
+    this.controller.on("permitJoinChanged", (e) => { this.koppelnBis = e.permitted ? Date.now() + (e.time || 0) * 1000 : 0; });
+    this.controller.on("adapterDisconnected", () => { this.fehler = "Stick getrennt"; this.emit("getrennt"); });
+    await this.controller.start();
+    for (const dev of this.geraeteRoh()) await this.definition(dev);
+  }
+
+  geraeteRoh() {
+    return this.controller ? this.controller.getDevices().filter((d) => d.type !== "Coordinator") : [];
+  }
+
+  async definition(dev) {
+    if (!this.definitionen[dev.ieeeAddr]) {
+      try { this.definitionen[dev.ieeeAddr] = await this.zhc.findByDevice(dev); } catch {}
+    }
+    return this.definitionen[dev.ieeeAddr];
+  }
+
+  async interview({ status, device }) {
+    this.emit("interview", { ieee: device.ieeeAddr, status });
+    if (status !== "successful") return;
+    delete this.definitionen[device.ieeeAddr];
+    const def = await this.definition(device);
+    if (def?.configure) {
+      try { await def.configure(device, this.controller.getDevicesByType("Coordinator")[0].getEndpoint(1), def); } catch {}
+    }
+    this.emit("bereit", device.ieeeAddr);
+  }
+
+  async nachricht(m) {
+    const dev = m.device;
+    const def = await this.definition(dev);
+    if (!def) return;
+    const werte = {};
+    const z = this.zustand[dev.ieeeAddr] || (this.zustand[dev.ieeeAddr] = {});
+    for (const fz of def.fromZigbee || []) {
+      const typen = Array.isArray(fz.type) ? fz.type : [fz.type];
+      if (fz.cluster !== m.cluster || !typen.includes(m.type)) continue;
+      try {
+        const r = await fz.convert(def, { ...m }, () => {}, {}, { state: z, device: dev, deviceExposesChanged: () => {} });
+        if (r) Object.assign(werte, r);
+      } catch {}
+    }
+    werte.linkquality = m.linkquality;
+    for (const [k, v] of Object.entries(werte)) z[UEBERSETZUNG[k] || k] = k === "state" ? v === "ON" : k === "contact" ? !!v : v;
+    this.emit("werte", dev.ieeeAddr, z);
+  }
+
+  // Wert setzen, z. B. ("state", "ON"), ("brightness", 128), ("occupied_heating_setpoint", 21)
+  async setzen(ieee, key, wert) {
+    const dev = this.controller?.getDeviceByIeeeAddr(ieee);
+    if (!dev) throw new Error("Zigbee-Gerät unbekannt");
+    const def = await this.definition(dev);
+    const tz = (def?.toZigbee || []).find((c) => c.key?.includes(key) && c.convertSet);
+    if (!tz) throw new Error(`Das Gerät kann „${key}“ nicht`);
+    const ep = def.endpoint?.(dev)?.default ? dev.getEndpoint(def.endpoint(dev).default) : dev.endpoints[0];
+    const z = this.zustand[ieee] || (this.zustand[ieee] = {});
+    const r = await tz.convertSet(ep, key, wert, {
+      message: { [key]: wert }, device: dev, mapped: def, options: {}, state: z, endpoint_name: undefined,
+      publish: () => {}, deviceExposesChanged: () => {},
+    });
+    if (r?.state) for (const [k, v] of Object.entries(r.state)) z[UEBERSETZUNG[k] || k] = k === "state" ? v === "ON" : v;
+    return z;
+  }
+
+  async koppeln(sekunden = 180) {
+    await this.controller.permitJoin(sekunden);
+    this.koppelnBis = Date.now() + sekunden * 1000;
+  }
+
+  async entfernen(ieee) {
+    const dev = this.controller?.getDeviceByIeeeAddr(ieee);
+    if (dev) await dev.removeFromNetwork().catch(() => {});
+    delete this.zustand[ieee];
+  }
+
+  // Für die Geräteliste: was ist es, was kann es
+  async liste() {
+    const aus = [];
+    for (const dev of this.geraeteRoh()) {
+      const def = await this.definition(dev);
+      const kann = new Set();
+      const sammeln = (e) => {
+        if (e.features) e.features.forEach(sammeln);
+        if (e.property) kann.add(UEBERSETZUNG[e.property] || e.property);
+      };
+      try { (typeof def?.exposes === "function" ? def.exposes(dev, {}) : def?.exposes || []).forEach(sammeln); } catch {}
+      aus.push({
+        ieee: dev.ieeeAddr,
+        modell: def ? `${def.vendor} ${def.model}` : dev.modelID || "unbekanntes Gerät",
+        beschreibung: def?.description || "",
+        bekannt: !!def,
+        interview: dev.interviewState || (dev.interviewCompleted ? "SUCCESSFUL" : "PENDING"),
+        kann: [...kann],
+        zustand: this.zustand[dev.ieeeAddr] || {},
+      });
+    }
+    return aus;
+  }
+
+  async stoppen() {
+    if (this.controller) await this.controller.stop().catch(() => {});
+    this.controller = null;
+  }
+}
+
+module.exports = { suchen, Netz };

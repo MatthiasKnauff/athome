@@ -7,7 +7,9 @@
   },
   "dependencies": {
     "express": "^4.21.2",
-    "multicast-dns": "^7.2.5"
+    "multicast-dns": "^7.2.5",
+    "zigbee-herdsman": "^11.4.0",
+    "zigbee-herdsman-converters": "^26.141.0"
   },
   "private": true
 }

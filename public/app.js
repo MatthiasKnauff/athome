@@ -18,7 +18,7 @@ function melden(text) {
 let sitzung = null;
 let stand = { wohnung: { raeume: [] }, geraete: [], aufgaben: [], suche: {} };
 const TYPEN = { wohnen: "Wohnen", schlafen: "Schlafen", kueche: "Küche", bad: "Bad", flur: "Flur", arbeiten: "Arbeiten", kind: "Kinderzimmer", essen: "Essen", abstell: "Abstellraum", aussen: "Außen", sonstiges: "Sonstiges" };
-const QUELLE = { shelly: "Shelly", maxcube: "MAX! Cube", max: "MAX!", zigbee: "Zigbee" };
+const QUELLE = { shelly: "Shelly", maxcube: "MAX! Cube", max: "MAX! Heizung", zigbee: "Zigbee" };
 
 // ------------------------------------------------------------------ Start, Anmeldung
 async function start() {
@@ -67,6 +67,7 @@ function zeichnen() {
   wohnungZeichnen();
   geraeteZeichnen();
   aufgabenZeichnen();
+  uebernahmeZeichnen();
   if (!raumEditorOffen) raumEditorZeichnen();
 }
 
@@ -74,9 +75,8 @@ function zeichnen() {
 function elementHtml(g) {
   const z = g.zustand || {};
   const name = esc(g.name || g.werksname);
-  if (g.quelle === "max") {
-    return `<div class="element"><div class="name">${name}<small>${esc(g.modell)} · Steuerung folgt mit der Cube-Übernahme</small></div></div>`;
-  }
+  if (g.quelle === "max") return maxHtml(g, name);
+  if (g.quelle === "zigbee") return zigbeeHtml(g, name);
   if (!z.erreichbar) return `<div class="element"><div class="name">${name}<small>${z.passwort ? "Passwort geschützt" : "nicht erreichbar"}</small></div></div>`;
   const teile = (z.kanaele || []).map((k) => {
     const label = z.kanaele.length > 1 ? `${name} ${k.nr + 1}` : name;
@@ -95,6 +95,59 @@ function elementHtml(g) {
   return teile.join("") || `<div class="element"><div class="name">${name}<small>${esc(g.modell)}</small></div></div>`;
 }
 
+const grad = (t) => (t == null ? "–" : t.toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " °C");
+const MODUSNAME = { auto: "Wochenprogramm", manuell: "von Hand", urlaub: "Urlaub", boost: "Boost" };
+
+function maxHtml(g, name) {
+  if (g.typNr === 5) return ""; // Eco-Taster: nichts zu bedienen
+  const live = g.zustand;
+  const w = live || g.momentaufnahme;
+  if (g.typNr === 4) {
+    return `<div class="element"><div class="name">${name}<small>Fensterkontakt</small></div><b>${w?.fensterOffen == null ? "–" : w.fensterOffen ? "offen" : "zu"}</b></div>`;
+  }
+  const info = [w?.ist != null ? "ist " + grad(w.ist) : "", w?.modus ? MODUSNAME[w.modus] : "", w?.ventil != null && g.typNr !== 3 ? `Ventil ${w.ventil} %` : "", w?.batterieLeer ? "⚠ Batterie" : ""].filter(Boolean).join(" · ");
+  if (!live || !stand.heizung?.verbunden) {
+    const alt = g.momentaufnahme ? ` · Stand ${new Date(g.momentaufnahme.zeit).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}` : "";
+    return `<div class="element"><div class="name">${name}<small>${info || esc(g.modell)}${alt}</small></div><b>${grad(w?.soll)}</b></div>`;
+  }
+  return `<div class="element"><div class="name">${name}<small>${info}</small></div>
+    <div class="regler">
+      <button data-heizung="${g.id}" data-soll="${Math.max(4.5, w.soll - 0.5)}" aria-label="kälter">−</button>
+      <b>${grad(w.soll)}</b>
+      <button data-heizung="${g.id}" data-soll="${Math.min(30.5, w.soll + 0.5)}" aria-label="wärmer">+</button>
+      ${w.modus !== "auto" ? `<button data-heizung="${g.id}" data-modus="auto" title="zurück zum Wochenprogramm">Auto</button>` : ""}
+    </div></div>`;
+}
+
+function zigbeeHtml(g, name) {
+  const z = g.zustand || {};
+  const kann = new Set(g.kann || []);
+  if (g.interview && g.interview !== "SUCCESSFUL") return `<div class="element"><div class="name">${name}<small>wird eingerichtet …</small></div></div>`;
+  const zeilen = [];
+  if (kann.has("an")) {
+    zeilen.push(`<div class="element"><div class="name">${name}<small>${kann.has("helligkeit") ? "Licht" : "Schalter"}${z.leistung != null ? " · " + Math.round(z.leistung) + " W" : ""}</small></div>
+      <button class="schalter ${z.an ? "an" : ""}" aria-label="${name} ${z.an ? "aus" : "an"}schalten" data-zigbee="${g.id}" data-key="state" data-wert="${z.an ? "OFF" : "ON"}"></button></div>`);
+    if (kann.has("helligkeit")) {
+      zeilen.push(`<div class="element"><div class="name"><small>Helligkeit</small></div><input type="range" min="1" max="254" value="${z.helligkeit ?? 254}" data-zigbee-regler="${g.id}" data-key="brightness" aria-label="Helligkeit ${name}"></div>`);
+    }
+  }
+  if (kann.has("soll")) {
+    const s = z.soll ?? 20;
+    zeilen.push(`<div class="element"><div class="name">${name}<small>ist ${grad(z.ist)}</small></div><div class="regler">
+      <button data-zigbee="${g.id}" data-key="occupied_heating_setpoint" data-wert="${s - 0.5}" aria-label="kälter">−</button><b>${grad(s)}</b>
+      <button data-zigbee="${g.id}" data-key="occupied_heating_setpoint" data-wert="${s + 0.5}" aria-label="wärmer">+</button></div></div>`);
+  }
+  const werte = [
+    z.temperatur != null && grad(z.temperatur), z.feuchte != null && Math.round(z.feuchte) + " %",
+    z.geschlossen != null && (z.geschlossen ? "zu" : "offen"), z.bewegung != null && (z.bewegung ? "Bewegung" : "ruhig"),
+    z.wasser && "⚠ Wasser",
+  ].filter(Boolean);
+  if (werte.length || !zeilen.length) {
+    zeilen.push(`<div class="element"><div class="name">${name}<small>${esc(g.modell)}${z.batterie != null ? " · Batterie " + z.batterie + " %" : ""}</small></div><b>${werte.join(" · ")}</b></div>`);
+  }
+  return zeilen.join("");
+}
+
 function wohnungZeichnen() {
   const el = $("#raeume");
   const raeume = stand.wohnung.raeume;
@@ -111,13 +164,22 @@ function wohnungZeichnen() {
 }
 
 document.addEventListener("click", async (e) => {
-  const b = e.target.closest("[data-schalten]");
+  const b = e.target.closest("[data-schalten],[data-heizung],[data-zigbee]");
   if (!b) return;
+  const d = b.dataset;
   b.disabled = true;
   try {
-    await api(`geraete/${encodeURIComponent(b.dataset.schalten)}/schalten`, { nr: +b.dataset.nr, art: b.dataset.art, aktion: b.dataset.aktion });
+    if (d.schalten) await api(`geraete/${encodeURIComponent(d.schalten)}/schalten`, { nr: +d.nr, art: d.art, aktion: d.aktion });
+    if (d.heizung) await api(`geraete/${encodeURIComponent(d.heizung)}/heizung`, d.modus === "auto" ? { modus: "auto" } : { modus: "manuell", soll: +d.soll });
+    if (d.zigbee) await api(`geraete/${encodeURIComponent(d.zigbee)}/zigbee`, { key: d.key, wert: isNaN(+d.wert) ? d.wert : +d.wert });
     await neuLaden();
   } catch (err) { melden(err.message); } finally { b.disabled = false; }
+});
+document.addEventListener("change", async (e) => {
+  const r = e.target.closest("[data-zigbee-regler]");
+  if (!r) return;
+  try { await api(`geraete/${encodeURIComponent(r.dataset.zigbeeRegler)}/zigbee`, { key: r.dataset.key, wert: +r.value }); await neuLaden(); }
+  catch (err) { melden(err.message); }
 });
 
 // ------------------------------------------------------------------ Geräte
@@ -136,7 +198,7 @@ function geraeteZeichnen() {
   const raumOpt = (g) => `<option value="">– kein Raum –</option>` + stand.wohnung.raeume.map((r) => `<option value="${r.id}" ${g.raumId === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join("");
   const gruppen = {};
   for (const g of stand.geraete) (gruppen[g.quelle] ||= []).push(g);
-  let html = "";
+  let html = koppelHtml();
   for (const [q, liste] of Object.entries(gruppen)) {
     html += `<div class="gruppe">${QUELLE[q] || q} · ${liste.length}</div>`;
     for (const g of liste) {
@@ -147,14 +209,14 @@ function geraeteZeichnen() {
         g.quelle === "maxcube" ? (g.geprueft ? (g.frei ? `<span class="marker">frei</span>` : `<span class="marker warn">belegt</span>`) : "") : "",
       ].join("");
       if (g.quelle === "maxcube") {
-        html += `<div class="geraet"><div class="kopf"><b>${esc(g.werksname)}</b>${marker}</div>
-          <button class="zweit" data-lesen="${g.id}">Räume lesen</button>
+        html += `<div class="geraet"><div class="kopf"><b>${esc(g.werksname)}</b>${stand.heizung?.verbunden ? `<span class="marker">übernommen</span>` : marker}</div>
+          ${stand.heizung?.verbunden ? "<span></span>" : `<button class="zweit" data-lesen="${g.id}">Räume lesen</button>`}
           <div class="meta">${esc(g.adresse)} · ${g.geprueft && !g.frei ? esc(g.grund) : "Liest Räume und Thermostate einmal aus und trennt sofort wieder."}${g.maxRaeume ? " · Räume: " + g.maxRaeume.map(esc).join(", ") : ""}</div></div>`;
         continue;
       }
       html += `<div class="geraet"><div class="kopf"><input value="${esc(g.name || g.werksname)}" data-name="${g.id}" aria-label="Name">${marker}</div>
         <select data-raum="${g.id}" aria-label="Raum">${raumOpt(g)}</select>
-        <div class="meta">${esc(g.modell)}${g.adresse ? " · " + esc(g.adresse) : ""}${g.maxRaum ? " · MAX!-Raum " + esc(g.maxRaum) : ""}${g.gen ? " · Gen " + g.gen : ""}</div></div>`;
+        <div class="meta">${esc(g.modell)}${g.adresse ? " · " + esc(g.adresse) : ""}${g.maxRaum ? " · MAX!-Raum " + esc(g.maxRaum) : ""}${g.gen ? " · Gen " + g.gen : ""}${g.quelle === "zigbee" && !g.bekannt ? " · Gerät noch unbekannt – nur Grundfunktionen" : ""}${g.quelle === "zigbee" ? ` · <a href="#" data-entfernen="${g.id}">aus dem Netz entfernen</a>` : ""}</div></div>`;
     }
   }
   const liste = $("#geraeteListe");
@@ -170,7 +232,38 @@ $("#geraeteListe").addEventListener("change", async (e) => {
     t.blur(); await neuLaden();
   } catch (err) { melden(err.message); }
 });
+function koppelHtml() {
+  const z = stand.zigbee || {};
+  if (!z.laeuft) return "";
+  const rest = Math.max(0, Math.round((z.koppelnBis - Date.now()) / 1000));
+  if (!rest) {
+    return `<div class="karte koppeln"><div><b>Zigbee</b><p class="leise">Neues Gerät hinzufügen: Koppeln starten, dann das Gerät in den Koppelmodus bringen.</p></div>
+      <button class="primaer" data-koppeln>Zigbee koppeln</button></div>`;
+  }
+  return `<div class="karte koppeln aktiv"><div><b>Koppeln läuft – noch ${Math.floor(rest / 60)}:${String(rest % 60).padStart(2, "0")}</b>
+    <p>Jetzt das Gerät in den Koppelmodus bringen:</p>
+    <ul>
+      <li><b>Lampe</b> (Hue, IKEA, …): 6× aus- und einschalten, je etwa 1 Sekunde – sie blinkt, wenn es geklappt hat.</li>
+      <li><b>Sensor oder Taster</b>: Knopf (oft mit Büroklammer) 5–10 Sekunden halten, bis die LED blinkt.</li>
+      <li><b>Steckdose</b>: Knopf 5 Sekunden halten.</li>
+      <li>Gerät dabei höchstens ein paar Meter vom Stick oder einem anderen Netzgerät entfernt halten.</li>
+    </ul></div></div>`;
+}
+
 $("#geraeteListe").addEventListener("click", async (e) => {
+  const k = e.target.closest("[data-koppeln]");
+  if (k) {
+    k.disabled = true;
+    try { await api("zigbee/koppeln", {}); await neuLaden(); } catch (err) { melden(err.message); }
+    return;
+  }
+  const w = e.target.closest("[data-entfernen]");
+  if (w) {
+    e.preventDefault();
+    if (!confirm("Gerät aus dem Zigbee-Netz entfernen? Danach muss es neu gekoppelt werden.")) return;
+    try { await api(`geraete/${encodeURIComponent(w.dataset.entfernen)}/entfernen`, {}); await neuLaden(); } catch (err) { melden(err.message); }
+    return;
+  }
   const b = e.target.closest("[data-lesen]");
   if (!b) return;
   b.disabled = true; b.textContent = "liest …";
@@ -262,6 +355,26 @@ async function einstellungenLaden() {
     $("#einstStand").textContent = e.kiSchluessel ? `Schlüssel eingetragen (${e.kiSchluessel})` : "Noch kein Schlüssel eingetragen.";
   } catch {}
 }
+function uebernahmeZeichnen() {
+  const h = stand.heizung || {}, z = stand.zigbee || {};
+  $("#maxSchalter").classList.toggle("an", !!h.uebernommen);
+  $("#maxText").textContent = !h.uebernommen ? "Aus – openHAB steuert die Heizung." : h.verbunden ? "Verbunden – du steuerst die Heizung in athome." : `Keine Verbindung: ${h.fehler || "…"}`;
+  $("#zigbeeSchalter").classList.toggle("an", !!z.uebernommen);
+  $("#zigbeeText").textContent = !z.uebernommen
+    ? (z.sticks?.length ? `Aus – Stick sichtbar (${z.sticks[0].name}).` : "Aus – Stick im Container noch nicht sichtbar.")
+    : z.laeuft ? "Läuft – eigenes Zigbee-Netz von athome." : `Startet nicht: ${z.fehler || "…"}`;
+}
+$("#maxSchalter").onclick = async () => {
+  const an = !stand.heizung?.uebernommen;
+  if (an && !confirm("MAX! Cube übernehmen?\n\nVorher in openHAB die MAX!-Cube-Bridge deaktivieren – sonst bleibt der Cube belegt.")) return;
+  try { await api("max/uebernehmen", { an }); await neuLaden(); } catch (err) { melden(err.message); }
+};
+$("#zigbeeSchalter").onclick = async () => {
+  const an = !stand.zigbee?.uebernommen;
+  if (an && !confirm("Zigbee übernehmen?\n\nathome gründet auf dem Stick ein eigenes Zigbee-Netz. Das bisherige Netz von openHAB ist damit weg – alle Zigbee-Geräte müssen einmal neu gekoppelt werden.\n\nVorher in openHAB das Zigbee-Thing deaktivieren.")) return;
+  try { await api("zigbee/uebernehmen", { an }); await neuLaden(); } catch (err) { melden(err.message); }
+};
+
 $("#einstForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   try { await api("einstellungen", Object.fromEntries(new FormData(e.target))); melden("Gespeichert"); einstellungenLaden(); neuLaden(); }

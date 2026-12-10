@@ -1,6 +1,6 @@
 // „Was du tun musst“: aus dem Stand der Suche konkrete Handgriffe für den Bewohner ableiten.
 // stufe: jetzt | spaeter | info
-function aufgaben({ daten, suche, kiSchluessel }) {
+function aufgaben({ daten, suche, kiSchluessel, heizung = {}, zigbee = {} }) {
   const a = [];
   const geraete = Object.values(daten.geraete);
   const shellys = geraete.filter((g) => g.quelle === "shelly");
@@ -31,17 +31,33 @@ function aufgaben({ daten, suche, kiSchluessel }) {
         text: "Der Cube antwortet nicht auf die Suche. Ist er eingeschaltet (LED) und per Netzwerkkabel im selben Netz wie Docker 3?" });
     }
     for (const c of cubes) {
-      if (!c.geprueft) {
+      if (heizung.uebernommen) {
+        if (!heizung.verbunden) {
+          a.push({ stufe: "jetzt", titel: "MAX! Cube nicht verbunden",
+            text: `${heizung.fehler || "Keine Verbindung"}. Hält openHAB ihn noch? In openHAB unter Einstellungen → Things die MAX!-Cube-Bridge deaktivieren – athome verbindet sich dann innerhalb einer halben Minute von selbst.` });
+        }
+      } else if (!c.geprueft) {
         a.push({ stufe: "info", titel: "MAX! Cube gefunden",
           text: `Unter ${c.adresse}. Solange openHAB ihn benutzt, liest athome ihn nur auf Knopfdruck kurz aus („Räume lesen“ unter Geräte).` });
-      } else if (!c.frei) {
-        a.push({ stufe: "spaeter", titel: "MAX! Cube an athome übergeben",
-          text: "Der Cube ist belegt (openHAB). Wenn du umsteigst: in openHAB unter Einstellungen → Things die MAX!-Cube-Bridge deaktivieren, dann hier „Räume lesen“." });
+      } else {
+        a.push({ stufe: "spaeter", titel: "Heizung an athome übergeben",
+          text: "1. In openHAB unter Einstellungen → Things die MAX!-Cube-Bridge deaktivieren. 2. In athome unter Einstellungen → Geräte übernehmen den MAX! Cube einschalten. Danach steuerst du die Heizung hier; die Wochenprogramme in den Thermostaten bleiben erhalten." });
       }
     }
-    if (!suche.zigbee?.length) {
-      a.push({ stufe: "spaeter", titel: "ConBee III an athome durchreichen",
-        text: "Der Stick ist im Container nicht sichtbar – das ist richtig, solange openHAB ihn hat. Zum Umstieg: in openHAB das Zigbee-Thing deaktivieren, den Stick in Proxmox an den Docker-3-Container durchreichen und in athome freischalten. Die genauen Handgriffe zeigt athome dann Schritt für Schritt." });
+    const sticks = zigbee.sticks || suche.zigbee || [];
+    if (zigbee.uebernommen) {
+      if (!zigbee.laeuft) {
+        a.push({ stufe: "jetzt", titel: "Zigbee startet nicht", text: `${zigbee.fehler || "Unbekannter Fehler"}. Ist das Zigbee-Thing in openHAB deaktiviert und der Stick an Docker 3 durchgereicht?` });
+      } else if (!geraete.some((g) => g.quelle === "zigbee")) {
+        a.push({ stufe: "jetzt", titel: "Zigbee-Geräte koppeln",
+          text: "Unter Geräte auf „Zigbee koppeln“ tippen und dann ein Gerät nach dem anderen in den Koppelmodus bringen. athome zeigt jedes neue Gerät sofort an." });
+      }
+    } else if (!sticks.length) {
+      a.push({ stufe: "spaeter", titel: "ConBee III an athome übergeben",
+        text: "Der Stick ist im Container nicht sichtbar – das ist richtig, solange openHAB ihn hat. Zum Umstieg: 1. in openHAB das Zigbee-Thing deaktivieren, 2. den Stick in Proxmox an Docker 3 durchreichen, 3. in athome unter Einstellungen übernehmen. athome gründet ein eigenes Zigbee-Netz – deine Zigbee-Geräte koppelst du danach einmal neu, athome führt dich durch." });
+    } else {
+      a.push({ stufe: "info", titel: "ConBee III ist sichtbar",
+        text: "Wenn du so weit bist: in openHAB das Zigbee-Thing deaktivieren und in athome unter Einstellungen → Geräte übernehmen Zigbee einschalten." });
     }
   }
 
@@ -51,7 +67,7 @@ function aufgaben({ daten, suche, kiSchluessel }) {
     a.push({ stufe: "jetzt", titel: "Wohnung beschreiben",
       text: "Unter „Einrichten“ deine Wohnung beschreiben (gern per Mikrofon) – athome legt daraus die Räume an und ordnet die Geräte zu." });
   }
-  const ohneRaum = geraete.filter((g) => g.quelle !== "maxcube" && !g.raumId);
+  const ohneRaum = geraete.filter((g) => g.quelle !== "maxcube" && g.typNr !== 5 && !g.raumId);
   if (daten.wohnung.raeume.length && ohneRaum.length) {
     a.push({ stufe: "jetzt", titel: `${ohneRaum.length} Gerät(e) ohne Raum`, text: "Unter „Geräte“ jeweils den Raum wählen." });
   }

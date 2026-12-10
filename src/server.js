@@ -8,6 +8,8 @@ const shelly = require("./geraete/shelly");
 const maxcube = require("./geraete/maxcube");
 const zigbee = require("./geraete/zigbee");
 const ki = require("./ki");
+const heizung = require("./heizung");
+const { DATA_DIR } = require("./store");
 const { aufgaben } = require("./aufgaben");
 
 const PORT = +process.env.PORT || 8000;
@@ -112,6 +114,7 @@ async function suchen() {
     for (const g of Object.values(d.geraete)) if (g.quelle === "shelly" && !gesehen.has(g.id)) g.offline = true;
     suche = { laeuft: false, zeit: Date.now(), netze: s.netze, zigbee: zigbee.suchen() };
     speichern();
+    if (d.einstellungen.maxUebernommen && !heizung.status().verbunden) heizung.starten().catch(() => {});
     await statusAlle();
   } finally {
     suche.laeuft = false;
@@ -135,13 +138,20 @@ app.post("/api/suchen", nurAdmin, async (req, res) => {
   res.json({ ok: true });
 });
 
-app.get("/api/stand", (req, res) => {
+app.get("/api/stand", async (req, res) => {
   const d = laden();
+  await zigbeeAbgleich();
+  const zb = zigbeeStatus();
   res.json({
     wohnung: d.wohnung,
-    geraete: Object.values(d.geraete).map((g) => ({ ...g, zustand: zustand[g.id] || null })),
+    geraete: Object.values(d.geraete).map((g) => ({
+      ...g,
+      zustand: g.quelle === "max" ? heizung.live(g) : g.quelle === "zigbee" ? netz?.zustand[g.ieee] || null : zustand[g.id] || null,
+    })),
     suche: { ...suche },
-    aufgaben: aufgaben({ daten: d, suche, kiSchluessel: !!ki.schluessel() }),
+    heizung: heizung.status(),
+    zigbee: zb,
+    aufgaben: aufgaben({ daten: d, suche, kiSchluessel: !!ki.schluessel(), heizung: heizung.status(), zigbee: zb }),
   });
 });
 
@@ -171,21 +181,127 @@ app.post("/api/geraete/:id/lesen", nurAdmin, async (req, res) => {
   const d = laden();
   const c = d.geraete[req.params.id];
   if (!c || c.quelle !== "maxcube") return res.status(404).json({ fehler: "Kein MAX! Cube" });
+  if (heizung.status().verbunden) return res.json({ frei: true, raeume: [], geraete: [], uebernommen: true });
   const r = await maxcube.lesen(c.adresse);
   c.geprueft = true;
   c.frei = r.frei;
   c.grund = r.grund || "";
   if (r.frei) {
-    c.maxRaeume = r.raeume.map((x) => x.name);
-    for (const t of r.geraete) {
-      const id = `max-${t.rf}`;
-      const alt = d.geraete[id] || {};
-      d.geraete[id] = { ...alt, id, quelle: "max", modell: t.typ, werksname: t.name, maxRaum: t.raum, rf: t.rf,
-        seriennummer: t.seriennummer, cube: c.id, name: alt.name || t.name, raumId: alt.raumId || "" };
-    }
+    heizung.metaUebernehmen(c, r);
+    // einmalige Momentaufnahme der Temperaturen (ohne Übernahme keine laufenden Werte)
+    for (const [rf, w] of Object.entries(r.live || {})) if (d.geraete[`max-${rf}`]) d.geraete[`max-${rf}`].momentaufnahme = { ...w, zeit: Date.now() };
   }
   speichern();
   res.json(r);
+});
+
+// Heizung: Soll-Temperatur oder Modus setzen (nur nach Übernahme des Cubes)
+app.post("/api/geraete/:id/heizung", async (req, res) => {
+  const g = laden().geraete[req.params.id];
+  if (!g || g.quelle !== "max") return res.status(404).json({ fehler: "Kein MAX!-Gerät" });
+  const { modus = "manuell", soll } = req.body || {};
+  if (modus === "manuell" && !(soll >= 4.5 && soll <= 30.5)) return res.status(400).json({ fehler: "Temperatur zwischen 4,5 und 30,5 °C" });
+  try {
+    await heizung.setzen(g, { modus, soll });
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(502).json({ fehler: e.message });
+  }
+});
+
+app.post("/api/max/uebernehmen", nurAdmin, async (req, res) => {
+  const d = laden();
+  d.einstellungen.maxUebernommen = !!req.body.an;
+  speichern();
+  if (d.einstellungen.maxUebernommen) await heizung.starten();
+  else heizung.stoppen();
+  res.json(heizung.status());
+});
+
+// ------------------------------------------------------------------ Zigbee
+let netz = null;
+let zigbeeFehler = "";
+
+async function zigbeeStarten() {
+  const e = laden().einstellungen;
+  if (!e.zigbeeUebernommen) return;
+  const pfad = e.zigbeePfad || zigbee.suchen()[0]?.pfad;
+  if (!pfad || !require("fs").existsSync(pfad)) { zigbeeFehler = "Stick im Container nicht sichtbar – in Proxmox an Docker 3 durchgereicht?"; return; }
+  const n = new zigbee.Netz({ pfad, ordner: path.join(DATA_DIR, "zigbee") });
+  try {
+    await n.starten();
+    netz = n;
+    zigbeeFehler = "";
+    n.on("getrennt", () => { zigbeeFehler = "Stick getrennt"; netz = null; setTimeout(() => zigbeeStarten().catch(() => {}), 30000); });
+    await zigbeeAbgleich();
+  } catch (err) {
+    zigbeeFehler = /lock|busy|temporarily/i.test(err.message) ? "Stick ist belegt – vermutlich hat openHAB ihn noch" : err.message;
+    await n.stoppen();
+  }
+}
+
+// Zigbee-Geräte in die gemeinsame Geräteliste übernehmen
+async function zigbeeAbgleich() {
+  if (!netz) return;
+  const d = laden();
+  const vorher = JSON.stringify(Object.values(d.geraete).filter((g) => g.quelle === "zigbee"));
+  const da = new Set();
+  for (const z of await netz.liste()) {
+    const id = `zigbee-${z.ieee}`;
+    da.add(id);
+    const alt = d.geraete[id] || {};
+    d.geraete[id] = { ...alt, id, quelle: "zigbee", ieee: z.ieee, modell: z.modell, werksname: z.beschreibung || z.modell,
+      bekannt: z.bekannt, interview: z.interview, kann: z.kann, name: alt.name || "", raumId: alt.raumId || "" };
+  }
+  for (const g of Object.values(d.geraete)) if (g.quelle === "zigbee" && !da.has(g.id)) delete d.geraete[g.id];
+  if (JSON.stringify(Object.values(d.geraete).filter((g) => g.quelle === "zigbee")) !== vorher) speichern();
+}
+
+function zigbeeStatus() {
+  const e = laden().einstellungen;
+  return {
+    uebernommen: !!e.zigbeeUebernommen,
+    laeuft: !!netz,
+    fehler: zigbeeFehler,
+    koppelnBis: netz?.koppelnBis > Date.now() ? netz.koppelnBis : 0,
+    sticks: zigbee.suchen(),
+  };
+}
+
+app.post("/api/zigbee/uebernehmen", nurAdmin, async (req, res) => {
+  const d = laden();
+  d.einstellungen.zigbeeUebernommen = !!req.body.an;
+  if (req.body.pfad) d.einstellungen.zigbeePfad = req.body.pfad;
+  speichern();
+  if (netz) { await netz.stoppen(); netz = null; }
+  if (d.einstellungen.zigbeeUebernommen) await zigbeeStarten();
+  res.json(zigbeeStatus());
+});
+
+app.post("/api/zigbee/koppeln", nurAdmin, async (req, res) => {
+  if (!netz) return res.status(409).json({ fehler: zigbeeFehler || "Zigbee ist nicht übernommen" });
+  await netz.koppeln(180);
+  res.json(zigbeeStatus());
+});
+
+app.post("/api/geraete/:id/zigbee", async (req, res) => {
+  const g = laden().geraete[req.params.id];
+  if (!g || g.quelle !== "zigbee" || !netz) return res.status(404).json({ fehler: "Zigbee-Gerät nicht erreichbar" });
+  try {
+    res.json({ ok: true, zustand: await netz.setzen(g.ieee, req.body.key, req.body.wert) });
+  } catch (e) {
+    res.status(502).json({ fehler: e.message });
+  }
+});
+
+app.post("/api/geraete/:id/entfernen", nurAdmin, async (req, res) => {
+  const d = laden();
+  const g = d.geraete[req.params.id];
+  if (!g) return res.status(404).json({ fehler: "Gerät unbekannt" });
+  if (g.quelle === "zigbee" && netz) await netz.entfernen(g.ieee);
+  delete d.geraete[g.id];
+  speichern();
+  res.json({ ok: true });
 });
 
 // ------------------------------------------------------------------ Wohnung
@@ -246,4 +362,14 @@ app.use(express.static(path.join(__dirname, "..", "public")));
 app.listen(PORT, () => {
   console.log(`athome ${VERSION} (${APP_ENV}) läuft auf Port ${PORT}`);
   if (laden().benutzer.length) suchen().catch((e) => console.error("Suche:", e.message));
+  heizung.starten().catch(() => {});
+  zigbeeStarten().catch((e) => console.error("Zigbee:", e.message));
 });
+
+for (const sig of ["SIGTERM", "SIGINT"]) {
+  process.on(sig, async () => {
+    heizung.stoppen();
+    if (netz) await netz.stoppen();
+    process.exit(0);
+  });
+}

@@ -77,6 +77,18 @@
         <p class="leise" id="einstStand"></p>
       </form>
       <div class="karte">
+        <h2>Geräte übernehmen</h2>
+        <p class="leise">MAX! Cube und Zigbee-Stick lassen nur ein Programm gleichzeitig zu. Solange openHAB sie hat, bleibt hier alles aus.</p>
+        <div class="uebernahme">
+          <div><b>Heizung (MAX! Cube)</b><p class="leise" id="maxText"></p></div>
+          <button class="schalter" id="maxSchalter" aria-label="MAX! Cube übernehmen"></button>
+        </div>
+        <div class="uebernahme">
+          <div><b>Zigbee (ConBee III)</b><p class="leise" id="zigbeeText"></p></div>
+          <button class="schalter" id="zigbeeSchalter" aria-label="Zigbee übernehmen"></button>
+        </div>
+      </div>
+      <div class="karte">
         <p class="leise" id="versionText"></p>
         <button id="abmelden" class="zweit">Abmelden</button>
       </div>

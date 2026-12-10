@@ -110,3 +110,19 @@ button:disabled { opacity: .55; cursor: wait; }
 
 #meldung { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--text); color: #fff; padding: 10px 16px; border-radius: 10px; z-index: 20; max-width: calc(100% - 32px); }
 @media (max-width: 720px) { #meldung { bottom: 90px; } }
+
+/* Heizungsregler */
+.regler { display: flex; align-items: center; gap: 6px; flex: none; }
+.regler button { padding: 4px 11px; background: #fff; border-color: var(--linie); font-size: 1rem; }
+.regler b { min-width: 64px; text-align: center; }
+.element input[type=range] { width: 140px; accent-color: var(--warm); padding: 0; border: 0; }
+
+/* Übernahme, Koppeln */
+.uebernahme { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--linie); }
+.uebernahme > div { flex: 1; }
+.uebernahme p { margin: 2px 0 0; }
+.koppeln { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.koppeln p { margin: 4px 0 0; }
+.koppeln.aktiv { display: block; border-color: var(--warm); background: var(--warm-hell); }
+.koppeln ul { margin: 6px 0 0; padding-left: 1.2em; }
+.koppeln li { margin: 3px 0; }
