@@ -2,7 +2,7 @@
 # Im Host-Netzwerk gibt es keine Portweiterleitung: die App lauscht direkt auf HOST_PORT.
 services:
   app:
-    image: ghcr.io/matthiasknauff/athome:test-ae9b63b
+    image: ghcr.io/matthiasknauff/athome:test-7d15cbb
     container_name: athome-test
     restart: unless-stopped
     network_mode: host
@@ -14,9 +14,9 @@ services:
       NOTFALL_KENNWORT: ${NOTFALL_KENNWORT:-}
     volumes:
       - daten:/data
-    # Später für den ConBee III (erst wenn openHAB ihn freigegeben hat):
-    # devices:
-    #   - /dev/serial/by-id/usb-dresden_elektronik_ConBee_III_…-if00-port0:/dev/zigbee
+    # Zigbee-Stick: nur wo ZIGBEE_GERAET gesetzt ist (Produktiv: /dev/ttyUSB0), sonst ein harmloser Platzhalter
+    devices:
+      - ${ZIGBEE_GERAET:-/dev/null}:/dev/zigbee
 
 volumes:
   daten:
