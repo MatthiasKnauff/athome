@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f6f5f2">
+<title>athome</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="banner" hidden></div>
+
+<!-- Anmeldung / Ersteinrichtung -->
+<section id="tor" hidden>
+  <form id="torForm" class="karte tor">
+    <div class="marke">at<b>home</b></div>
+    <p id="torText"></p>
+    <label>Name <input name="name" autocomplete="username" required></label>
+    <label>Kennwort <input name="kennwort" type="password" autocomplete="current-password" required></label>
+    <button class="primaer" id="torKnopf">Anmelden</button>
+    <p class="fehler" id="torFehler"></p>
+  </form>
+</section>
+
+<div id="app" hidden>
+  <nav id="nav">
+    <div class="marke">at<b>home</b></div>
+    <a href="#wohnung" data-seite="wohnung"><span class="ic">⌂</span>Wohnung</a>
+    <a href="#geraete" data-seite="geraete"><span class="ic">◫</span>Geräte</a>
+    <a href="#einrichten" data-seite="einrichten"><span class="ic">✎</span>Einrichten<i id="aufgabenZahl" hidden></i></a>
+    <a href="#einstellungen" data-seite="einstellungen"><span class="ic">⚙</span>Einstellungen</a>
+  </nav>
+
+  <main>
+    <section data-seite="wohnung">
+      <header><h1>Wohnung</h1></header>
+      <div id="raeume" class="raster"></div>
+    </section>
+
+    <section data-seite="geraete">
+      <header>
+        <h1>Geräte</h1>
+        <button id="suchKnopf" class="primaer">Geräte suchen</button>
+      </header>
+      <p class="leise" id="suchStand"></p>
+      <div id="geraeteListe"></div>
+    </section>
+
+    <section data-seite="einrichten">
+      <header><h1>Einrichten</h1></header>
+      <div class="karte">
+        <h2>Deine Wohnung</h2>
+        <p class="leise">Erzähl einfach, wie deine Wohnung aufgebaut ist und was wo steht – z. B. „Vom Flur geht links das Wohnzimmer ab, da hängt die Deckenlampe am Shelly…“. Die KI legt daraus die Räume an und ordnet die Geräte zu.</p>
+        <textarea id="beschreibung" rows="7" placeholder="Meine Wohnung hat …"></textarea>
+        <div class="zeile">
+          <button id="mikro" type="button" class="zweit">🎤 Sprechen</button>
+          <button id="kiKnopf" class="primaer">Wohnung anlegen</button>
+        </div>
+        <p class="fehler" id="kiFehler"></p>
+      </div>
+      <h2 class="abschnitt">Was du tun musst</h2>
+      <div id="aufgaben"></div>
+      <div class="karte">
+        <h2>Räume</h2>
+        <div id="raumEditor"></div>
+        <div class="zeile"><button id="raumNeu" class="zweit">+ Raum</button><button id="raumSpeichern" class="primaer">Räume speichern</button></div>
+      </div>
+    </section>
+
+    <section data-seite="einstellungen">
+      <header><h1>Einstellungen</h1></header>
+      <form id="einstForm" class="karte">
+        <h2>KI</h2>
+        <label>Claude-API-Schlüssel <input name="kiSchluessel" type="password" placeholder="sk-ant-…"></label>
+        <label>Modell <input name="kiModell" placeholder="claude-sonnet-5-5"></label>
+        <button class="primaer">Speichern</button>
+        <p class="leise" id="einstStand"></p>
+      </form>
+      <div class="karte">
+        <p class="leise" id="versionText"></p>
+        <button id="abmelden" class="zweit">Abmelden</button>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="meldung" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
