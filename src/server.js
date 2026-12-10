@@ -226,7 +226,7 @@ async function zigbeeStarten() {
   const e = laden().einstellungen;
   if (!e.zigbeeUebernommen) return;
   const pfad = e.zigbeePfad || zigbee.suchen()[0]?.pfad;
-  if (!pfad || !require("fs").existsSync(pfad)) { zigbeeFehler = "Stick im Container nicht sichtbar – in Proxmox an Docker 3 durchgereicht?"; return; }
+  if (!pfad || !require("fs").existsSync(pfad)) { zigbeeFehler = "Stick im Container nicht sichtbar – ZIGBEE_GERAET in der Deploy-Automatik eingetragen?"; return; }
   const n = new zigbee.Netz({ pfad, ordner: path.join(DATA_DIR, "zigbee") });
   try {
     await n.starten();

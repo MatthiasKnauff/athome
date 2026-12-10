@@ -16,9 +16,10 @@ function suchen() {
       }
     }
   } catch {}
-  for (const p of [process.env.ZIGBEE_GERAET, "/dev/zigbee"]) {
-    if (p && !sticks.some((s) => s.pfad === p) && fs.existsSync(p)) sticks.push({ pfad: p, name: path.basename(p) });
-  }
+  // /dev/zigbee kommt aus der Compose-Vorlage; ohne Stick zeigt es auf /dev/null (Gerätenummer 1:3)
+  try {
+    if (fs.statSync("/dev/zigbee").rdev !== 259 && !sticks.length) sticks.push({ pfad: "/dev/zigbee", name: "ConBee (durchgereicht)" });
+  } catch {}
   return sticks;
 }
 
