@@ -2,7 +2,7 @@
 # Im Host-Netzwerk gibt es keine Portweiterleitung: die App lauscht direkt auf HOST_PORT.
 services:
   app:
-    image: ghcr.io/matthiasknauff/athome:test-82a09e4
+    image: ghcr.io/matthiasknauff/athome:test-ae9b63b
     container_name: athome-test
     restart: unless-stopped
     network_mode: host
