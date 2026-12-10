@@ -1,0 +1,23 @@
+# athome – eigene Vorlage: Host-Netzwerk, damit die App Shellys (mDNS) und den MAX! Cube (UDP-Rundruf) im Heimnetz findet.
+# Im Host-Netzwerk gibt es keine Portweiterleitung: die App lauscht direkt auf HOST_PORT.
+services:
+  app:
+    image: ghcr.io/matthiasknauff/athome:test-82a09e4
+    container_name: athome-test
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      APP_ENV: test
+      TZ: Europe/Berlin
+      PORT: ${HOST_PORT}
+      NOTFALL_ANMELDENAME: ${NOTFALL_ANMELDENAME:-}
+      NOTFALL_KENNWORT: ${NOTFALL_KENNWORT:-}
+    volumes:
+      - daten:/data
+    # Später für den ConBee III (erst wenn openHAB ihn freigegeben hat):
+    # devices:
+    #   - /dev/serial/by-id/usb-dresden_elektronik_ConBee_III_…-if00-port0:/dev/zigbee
+
+volumes:
+  daten:
+    name: ${VOLUME_NAME}
