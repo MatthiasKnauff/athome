@@ -2,7 +2,7 @@
 # Im Host-Netzwerk gibt es keine Portweiterleitung: die App lauscht direkt auf HOST_PORT.
 services:
   app:
-    image: ghcr.io/matthiasknauff/athome:test-7d15cbb
+    image: ghcr.io/matthiasknauff/athome:test-8e5957b
     container_name: athome-test
     restart: unless-stopped
     network_mode: host
@@ -14,9 +14,12 @@ services:
       NOTFALL_KENNWORT: ${NOTFALL_KENNWORT:-}
     volumes:
       - daten:/data
-    # Zigbee-Stick: nur wo ZIGBEE_GERAET gesetzt ist (Produktiv: /dev/ttyUSB0), sonst ein harmloser Platzhalter
-    devices:
-      - ${ZIGBEE_GERAET:-/dev/null}:/dev/zigbee
+      # Geräte des Hosts nur lesend einblenden: athome sucht den Zigbee-Stick darin selbst (auch nach Umstecken)
+      - /dev:/hostdev:ro
+    # Zugriff nur auf USB-Seriengeräte erlauben (ttyUSB = 188, ttyACM = 166), sonst keine Geräte
+    device_cgroup_rules:
+      - "c 188:* rmw"
+      - "c 166:* rmw"
 
 volumes:
   daten:
