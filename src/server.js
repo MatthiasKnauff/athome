@@ -221,18 +221,38 @@ app.post("/api/max/uebernehmen", nurAdmin, async (req, res) => {
 // ------------------------------------------------------------------ Zigbee
 let netz = null;
 let zigbeeFehler = "";
+// Der Stick ist an Test (Docker 1) und Produktiv (Docker 3) durchgereicht, darf aber nur von einem benutzt werden:
+// der Testserver öffnet ihn nie.
+const NUR_PRODUKTIV_ZIGBEE = APP_ENV === "test";
+
+let zigbeeStartet = false;
+// Stick nachträglich eingesteckt oder deCONZ erst später gestoppt: alle 30 Sekunden neu versuchen
+setInterval(() => { if (!netz && !zigbeeStartet && laden().einstellungen.zigbeeUebernommen) zigbeeStarten().catch(() => {}); }, 30000);
 
 async function zigbeeStarten() {
+  if (zigbeeStartet) return;
+  zigbeeStartet = true;
+  try { await zigbeeStartenIntern(); } finally { zigbeeStartet = false; }
+}
+
+async function zigbeeStartenIntern() {
   const e = laden().einstellungen;
-  if (!e.zigbeeUebernommen) return;
-  const pfad = e.zigbeePfad || zigbee.suchen()[0]?.pfad;
-  if (!pfad || !require("fs").existsSync(pfad)) { zigbeeFehler = "Stick im Container nicht sichtbar – ZIGBEE_GERAET in der Deploy-Automatik eingetragen?"; return; }
-  const n = new zigbee.Netz({ pfad, ordner: path.join(DATA_DIR, "zigbee") });
+  if (!e.zigbeeUebernommen || NUR_PRODUKTIV_ZIGBEE) return;
+  // Stick selbst suchen: erkannter Zigbee-Stick zuerst; der zuletzt benutzte, falls er noch da ist
+  const sticks = zigbee.suchen();
+  const stick = sticks.find((s) => s.tty === e.zigbeeTty && s.zigbee) || sticks.find((s) => s.zigbee);
+  if (!stick) {
+    zigbeeFehler = sticks.length ? `Kein Zigbee-Stick erkannt (gefunden: ${sticks.map((s) => s.name).join(", ")})` : "Kein Zigbee-Stick am Docker-Host gefunden – steckt er und ist er in Proxmox an Docker 3 durchgereicht?";
+    return;
+  }
+  e.zigbeeTty = stick.tty;
+  speichern();
+  const n = new zigbee.Netz({ pfad: stick.pfad, adapter: stick.conbee ? "deconz" : "zstack", ordner: path.join(DATA_DIR, "zigbee") });
   try {
     await n.starten();
     netz = n;
     zigbeeFehler = "";
-    n.on("getrennt", () => { zigbeeFehler = "Stick getrennt"; netz = null; setTimeout(() => zigbeeStarten().catch(() => {}), 30000); });
+    n.on("getrennt", () => { zigbeeFehler = "Stick getrennt"; netz = null; });
     await zigbeeAbgleich();
   } catch (err) {
     zigbeeFehler = /lock|busy|temporarily/i.test(err.message) ? "Stick ist belegt – vermutlich hat openHAB ihn noch" : err.message;
@@ -261,6 +281,7 @@ function zigbeeStatus() {
   const e = laden().einstellungen;
   return {
     uebernommen: !!e.zigbeeUebernommen,
+    nurProduktiv: NUR_PRODUKTIV_ZIGBEE,
     laeuft: !!netz,
     fehler: zigbeeFehler,
     koppelnBis: netz?.koppelnBis > Date.now() ? netz.koppelnBis : 0,
@@ -270,8 +291,8 @@ function zigbeeStatus() {
 
 app.post("/api/zigbee/uebernehmen", nurAdmin, async (req, res) => {
   const d = laden();
+  if (NUR_PRODUKTIV_ZIGBEE) return res.status(409).json({ fehler: "Zigbee läuft nur im Produktivsystem – der Testserver lässt den Stick in Ruhe." });
   d.einstellungen.zigbeeUebernommen = !!req.body.an;
-  if (req.body.pfad) d.einstellungen.zigbeePfad = req.body.pfad;
   speichern();
   if (netz) { await netz.stoppen(); netz = null; }
   if (d.einstellungen.zigbeeUebernommen) await zigbeeStarten();

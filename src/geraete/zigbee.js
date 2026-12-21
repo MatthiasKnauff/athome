@@ -6,21 +6,37 @@ const path = require("path");
 const crypto = require("crypto");
 const { EventEmitter } = require("events");
 
-// Ist ein Stick im Container sichtbar?
+// Zigbee-Sticks selbst finden: die Compose-Vorlage blendet /dev des Hosts unter /hostdev ein.
+// Erkannt wird über Hersteller/Modell aus /sys (USB-Kennung), nicht über den Gerätenamen – ttyUSB0 kann wechseln.
+const HOSTDEV = process.env.HOSTDEV || "/hostdev";
+const ZIGBEE_USB = /dresden|conbee|deconz|zigbee|sonoff|skyconnect|home assistant connect|slzb|ember|texas instruments/i;
+
+function lies(datei) {
+  try { return fs.readFileSync(datei, "utf8").trim(); } catch { return ""; }
+}
+
 function suchen() {
   const sticks = [];
-  try {
-    for (const n of fs.readdirSync("/dev/serial/by-id")) {
-      if (/conbee|dresden|deconz|zigbee|sonoff|skyconnect|ember/i.test(n)) {
-        sticks.push({ pfad: `/dev/serial/by-id/${n}`, name: n, conbee3: /conbee_iii/i.test(n) });
-      }
+  for (const dir of [HOSTDEV, "/dev"]) {
+    let namen = [];
+    try { namen = fs.readdirSync(dir).filter((n) => /^tty(USB|ACM)\d+$/.test(n)); } catch {}
+    for (const n of namen) {
+      if (sticks.some((s) => s.tty === n)) continue;
+      // /sys/class/tty/ttyUSB0/device → Schnittstelle; zwei Ebenen höher liegt das USB-Gerät
+      const usb = [path.join("/sys/class/tty", n, "device", ".."), path.join("/sys/class/tty", n, "device", "..", "..")]
+        .find((d) => lies(path.join(d, "idVendor")));
+      const hersteller = usb ? lies(path.join(usb, "manufacturer")) : "";
+      const produkt = usb ? lies(path.join(usb, "product")) : "";
+      const text = `${hersteller} ${produkt}`;
+      sticks.push({
+        pfad: path.join(dir, n), tty: n, name: (produkt || n) + (hersteller ? ` (${hersteller})` : ""),
+        // ohne USB-Angaben (z. B. wenn /sys im Container fehlt) gilt das Gerät als möglicher Stick
+        zigbee: !usb || ZIGBEE_USB.test(text), conbee: !usb || /conbee|dresden/i.test(text),
+      });
     }
-  } catch {}
-  // /dev/zigbee kommt aus der Compose-Vorlage; ohne Stick zeigt es auf /dev/null (Gerätenummer 1:3)
-  try {
-    if (fs.statSync("/dev/zigbee").rdev !== 259 && !sticks.length) sticks.push({ pfad: "/dev/zigbee", name: "ConBee (durchgereicht)" });
-  } catch {}
-  return sticks;
+  }
+  // Zigbee-Sticks zuerst, ConBee ganz vorn; unbekannte serielle Geräte bleiben als Möglichkeit dahinter
+  return sticks.sort((a, b) => b.conbee - a.conbee || b.zigbee - a.zigbee);
 }
 
 function netzParameter(ordner) {
@@ -46,8 +62,9 @@ const UEBERSETZUNG = {
 };
 
 class Netz extends EventEmitter {
-  constructor({ pfad, ordner }) {
+  constructor({ pfad, ordner, adapter = "deconz" }) {
     super();
+    this.adapter = adapter;
     this.pfad = pfad;
     this.ordner = ordner;
     this.controller = null;
@@ -63,7 +80,7 @@ class Netz extends EventEmitter {
     fs.mkdirSync(this.ordner, { recursive: true });
     this.controller = new Controller({
       network: netzParameter(this.ordner),
-      transport: { path: this.pfad, adapter: "deconz", baudRate: 115200 },
+      transport: { path: this.pfad, adapter: this.adapter, baudRate: 115200 },
       databasePath: path.join(this.ordner, "database.db"),
       databaseBackupPath: path.join(this.ordner, "database.db.backup"),
       backupPath: path.join(this.ordner, "coordinator_backup.json"),

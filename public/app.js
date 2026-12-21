@@ -360,8 +360,12 @@ function uebernahmeZeichnen() {
   $("#maxSchalter").classList.toggle("an", !!h.uebernommen);
   $("#maxText").textContent = !h.uebernommen ? "Aus – openHAB steuert die Heizung." : h.verbunden ? "Verbunden – du steuerst die Heizung in athome." : `Keine Verbindung: ${h.fehler || "…"}`;
   $("#zigbeeSchalter").classList.toggle("an", !!z.uebernommen);
-  $("#zigbeeText").textContent = !z.uebernommen
-    ? (z.sticks?.length ? `Aus – Stick sichtbar (${z.sticks[0].name}).` : "Aus – Stick im Container noch nicht sichtbar.")
+  $("#zigbeeSchalter").disabled = !!z.nurProduktiv;
+  const stick = (z.sticks || []).find((s) => s.zigbee);
+  $("#zigbeeText").textContent = z.nurProduktiv
+    ? "Nur im Produktivsystem – der Testserver lässt den Stick in Ruhe."
+    : !z.uebernommen
+    ? (stick ? `Aus – Stick gefunden: ${stick.name}.` : "Aus – noch kein Zigbee-Stick gefunden.")
     : z.laeuft ? "Läuft – eigenes Zigbee-Netz von athome." : `Startet nicht: ${z.fehler || "…"}`;
 }
 $("#maxSchalter").onclick = async () => {

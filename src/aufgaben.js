@@ -44,17 +44,18 @@ function aufgaben({ daten, suche, kiSchluessel, heizung = {}, zigbee = {} }) {
           text: "1. In openHAB unter Einstellungen → Things die MAX!-Cube-Bridge deaktivieren. 2. In athome unter Einstellungen → Geräte übernehmen den MAX! Cube einschalten. Danach steuerst du die Heizung hier; die Wochenprogramme in den Thermostaten bleiben erhalten." });
       }
     }
-    const sticks = zigbee.sticks || suche.zigbee || [];
+    const sticks = (zigbee.sticks || suche.zigbee || []).filter((s) => s.zigbee);
+    if (zigbee.nurProduktiv) { /* Testserver: Zigbee bleibt aus */ } else
     if (zigbee.uebernommen) {
       if (!zigbee.laeuft) {
-        a.push({ stufe: "jetzt", titel: "Zigbee startet nicht", text: `${zigbee.fehler || "Unbekannter Fehler"}. Ist deCONZ auf Docker 1 gestoppt (nicht nur pausiert) und in der Deploy-Automatik beim Produktivserver ZIGBEE_GERAET=/dev/ttyUSB0 eingetragen?` });
+        a.push({ stufe: "jetzt", titel: "Zigbee startet nicht", text: `${zigbee.fehler || "Unbekannter Fehler"}. Ist deCONZ auf Docker 1 gestoppt (nicht nur pausiert)? athome sucht den Stick alle 30 Sekunden neu.` });
       } else if (!geraete.some((g) => g.quelle === "zigbee")) {
         a.push({ stufe: "jetzt", titel: "Zigbee-Geräte koppeln",
           text: "Unter Geräte auf „Zigbee koppeln“ tippen und dann ein Gerät nach dem anderen in den Koppelmodus bringen. athome zeigt jedes neue Gerät sofort an." });
       }
     } else if (!sticks.length) {
       a.push({ stufe: "spaeter", titel: "ConBee III an athome übergeben",
-        text: "Der Stick ist im Container noch nicht sichtbar. Zum Umstieg: 1. auf Docker 1 deCONZ stoppen und den automatischen Neustart abschalten (pausieren reicht nicht), 2. in der Deploy-Automatik bei athome für den Produktivserver die Variable ZIGBEE_GERAET=/dev/ttyUSB0 eintragen, 3. in athome unter Einstellungen übernehmen. athome gründet ein eigenes Zigbee-Netz – deine Zigbee-Geräte koppelst du danach einmal neu, athome führt dich durch." });
+        text: "Der Stick ist im Container noch nicht sichtbar. Zum Umstieg: 1. auf Docker 1 deCONZ stoppen und den automatischen Neustart abschalten (pausieren reicht nicht), 2. in athome auf dem Produktivserver unter Einstellungen übernehmen – den Stick sucht athome selbst. athome gründet ein eigenes Zigbee-Netz – deine Zigbee-Geräte koppelst du danach einmal neu, athome führt dich durch." });
     } else {
       a.push({ stufe: "info", titel: "ConBee III ist sichtbar",
         text: "Wenn du so weit bist: deCONZ auf Docker 1 gestoppt lassen und in athome unter Einstellungen → Geräte übernehmen Zigbee einschalten." });
