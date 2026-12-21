@@ -2,7 +2,7 @@
 # Im Host-Netzwerk gibt es keine Portweiterleitung: die App lauscht direkt auf HOST_PORT.
 services:
   app:
-    image: ghcr.io/matthiasknauff/athome:v0.1.3
+    image: ghcr.io/matthiasknauff/athome:v0.1.4
     container_name: athome-prod
     restart: unless-stopped
     network_mode: host
@@ -14,9 +14,12 @@ services:
       NOTFALL_KENNWORT: ${NOTFALL_KENNWORT:-}
     volumes:
       - daten:/data
-    # Später für den ConBee III (erst wenn openHAB ihn freigegeben hat):
-    # devices:
-    #   - /dev/serial/by-id/usb-dresden_elektronik_ConBee_III_…-if00-port0:/dev/zigbee
+      # Geräte des Hosts nur lesend einblenden: athome sucht den Zigbee-Stick darin selbst (auch nach Umstecken)
+      - /dev:/hostdev:ro
+    # Zugriff nur auf USB-Seriengeräte erlauben (ttyUSB = 188, ttyACM = 166), sonst keine Geräte
+    device_cgroup_rules:
+      - "c 188:* rmw"
+      - "c 166:* rmw"
 
 volumes:
   daten:
